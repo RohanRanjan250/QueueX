@@ -1,0 +1,77 @@
+server:
+  port: 8080
+  shutdown: graceful
+  tomcat:
+    max-connections: 20000
+    accept-count: 2000
+
+spring:
+  application:
+    name: queuex
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${QUEUEX_DB_URL:jdbc:postgresql://localhost:5432/queuex}
+    username: ${QUEUEX_DB_USER:queuex}
+    password: ${QUEUEX_DB_PASSWORD:queuex}
+    hikari:
+      maximum-pool-size: ${QUEUEX_DB_POOL:20}
+      connection-timeout: 3000
+  data:
+    redis:
+      host: ${QUEUEX_REDIS_HOST:localhost}
+      port: ${QUEUEX_REDIS_PORT:6379}
+      timeout: 2s
+      connect-timeout: 2s
+  jackson:
+    default-property-inclusion: non_null
+  lifecycle:
+    timeout-per-shutdown-phase: 15s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    distribution:
+      percentiles-histogram:
+        queuex.reserve.latency: true
+        queuex.join.latency: true
+        http.server.requests: true
+
+queuex:
+  instance-id: ${HOSTNAME:local}
+  # Secrets. The defaults exist only so the dev stack starts; strict-secrets refuses them.
+  token-secret: ${QUEUEX_TOKEN_SECRET:dev-token-secret-change-me-0123456789abcdef}
+  admin-key: ${QUEUEX_ADMIN_KEY:dev-admin-key}
+  webhook-secret: ${QUEUEX_WEBHOOK_SECRET:dev-webhook-secret-change-me-0123456789}
+  strict-secrets: ${QUEUEX_STRICT_SECRETS:false}
+  gateway-url: ${QUEUEX_GATEWAY_URL:http://localhost:9090}
+  gateway-api-key: ${QUEUEX_GATEWAY_API_KEY:dev-gateway-key}
+  toxiproxy-url: ${QUEUEX_TOXIPROXY_URL:}
+  # Test-only switches. Both are off unless explicitly enabled.
+  test-auth-enabled: ${QUEUEX_TEST_AUTH:false}
+  chaos-enabled: ${QUEUEX_CHAOS:false}
+  workers-enabled: ${QUEUEX_WORKERS:true}
+  admission:
+    rate-per-second: ${QUEUEX_ADMIT_RATE:200}
+    over-admit-factor: ${QUEUEX_OVER_ADMIT:1.5}
+    purchase-token-seconds: 120
+    claim-window-seconds: 10
+  queue:
+    pow-difficulty-bits: ${QUEUEX_POW_BITS:0}
+    session-hours: 12
+  payments:
+    min-seconds-to-pay: 15
+    processing-grace-seconds: 60
+    webhook-tolerance-seconds: 300
+  limits:
+    per-user-per-second: ${QUEUEX_USER_RPS:20}
+  bench:
+    naive-race-window-micros: 0
