@@ -1,0 +1,125 @@
+# Docker's DNS, re-resolved, so a restarted app container is found again.
+resolver 127.0.0.11 valid=5s ipv6=off;
+
+upstream app {
+    least_conn;
+    # Only connection errors and timeouts count as failures (see proxy_next_upstream below).
+    server app1:8080 max_fails=5 fail_timeout=2s;
+    server app2:8080 max_fails=5 fail_timeout=2s;
+    keepalive 512;
+}
+
+upstream gateway {
+    server gateway:9090;
+    keepalive 32;
+}
+
+# Micro-cache for the one hot read: 100k pollers become ~1 request/s to Java.
+proxy_cache_path /var/cache/nginx/queuex levels=1:2 keys_zone=queuex:10m max_size=64m inactive=30s use_temp_path=off;
+
+# Two limits. Per IP is generous because many real users share one IP (CGNAT, campus Wi-Fi);
+# per session token is strict. Requests with no token are only IP-limited.
+limit_req_zone $binary_remote_addr zone=per_ip:20m rate=${QUEUEX_IP_RATE};
+limit_req_zone $http_authorization zone=per_user:20m rate=10r/s;
+limit_req_status 429;
+limit_req_log_level warn;
+
+server {
+    listen 80;
+    root /usr/share/nginx/html;
+
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_connect_timeout 2s;
+    proxy_send_timeout 10s;
+    proxy_read_timeout 10s;
+    # Every QueueX POST is idempotent (idempotency keys, CAS scripts, deduped webhooks),
+    # so retrying a failed request on the other instance is safe.
+    # A 503 from the app is NOT in this list on purpose: it is a deliberate "retry later"
+    # (load shedding, recovery pause). Counting it as a failure would eject healthy instances
+    # one after another and turn graceful shedding into "no live upstreams" for everyone.
+    proxy_next_upstream error timeout http_502 non_idempotent;
+    proxy_next_upstream_tries 2;
+    proxy_next_upstream_timeout 5s;
+
+    # Load shedding: a fast "try again in 2 s" beats a 30-second hang.
+    error_page 429 = @shed;
+    location @shed {
+        default_type application/json;
+        add_header Retry-After 2 always;
+        return 429 '{"error":"RATE_LIMITED","message":"Busy, retrying shortly","retryAfter":2}';
+    }
+
+    location ~ ^/api/sales/\d+/queue/serving$ {
+        limit_req zone=per_ip burst=${QUEUEX_IP_BURST} nodelay;
+        proxy_set_header Authorization "";         # identical answer for everyone
+        proxy_pass http://app;
+        proxy_cache queuex;
+        proxy_cache_key $uri;
+        proxy_cache_valid 200 1s;
+        proxy_cache_lock on;                       # one upstream request per expiry, not thousands
+        proxy_cache_lock_timeout 2s;
+        proxy_cache_background_update on;
+        proxy_cache_use_stale updating error timeout http_500 http_502 http_503 http_504;
+        proxy_ignore_headers Cache-Control Expires Set-Cookie;
+        add_header X-Cache $upstream_cache_status always;
+    }
+
+    location ~ ^/api/sales(/\d+)?$ {
+        limit_req zone=per_ip burst=${QUEUEX_IP_BURST} nodelay;
+        proxy_set_header Authorization "";
+        proxy_pass http://app;
+        proxy_cache queuex;
+        proxy_cache_key $uri;
+        proxy_cache_valid 200 5s;
+        proxy_cache_lock on;
+        proxy_cache_use_stale updating error timeout http_500 http_502 http_503 http_504;
+        add_header X-Cache $upstream_cache_status always;
+    }
+
+    # The gateway retries until 2xx; never rate-limit it.
+    location /api/webhooks/ {
+        proxy_pass http://app;
+    }
+
+    location /api/ {
+        limit_req zone=per_ip burst=${QUEUEX_IP_BURST} nodelay;
+        limit_req zone=per_user burst=20 nodelay;
+        proxy_pass http://app;
+    }
+
+    location /admin/ {
+        limit_req zone=per_ip burst=${QUEUEX_IP_BURST} nodelay;
+        proxy_pass http://app;
+    }
+
+    # Stand-in for the gateway's hosted checkout page (the customer "pays" here).
+    location /gateway/ {
+        limit_req zone=per_ip burst=${QUEUEX_IP_BURST} nodelay;
+        proxy_pass http://gateway/;
+    }
+
+    location /actuator/ {
+        deny all;
+    }
+
+    location /nginx-status {
+        stub_status;
+        allow 127.0.0.1;
+        allow 172.16.0.0/12;
+        deny all;
+    }
+
+    location /assets/ {
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+    }
+
+    location / {
+        try_files $uri /index.html;
+        add_header Cache-Control "no-cache";
+    }
+}
