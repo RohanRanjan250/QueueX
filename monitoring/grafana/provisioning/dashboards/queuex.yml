@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: QueueX
+    folder: QueueX
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

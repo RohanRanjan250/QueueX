@@ -1,0 +1,31 @@
+groups:
+  - name: queuex
+    rules:
+      - alert: InvariantViolation
+        expr: max(queuex_invariant_violations) > 0
+        for: 0s
+        labels: { severity: critical }
+        annotations:
+          summary: "QueueX invariant violated (oversell, double charge, lost sale or unfair admission)"
+      - alert: BackstopTripped
+        expr: increase(queuex_backstop_voids_total[5m]) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "Postgres backstop voided a reservation: Redis disagreed with Postgres"
+      - alert: OrderStreamBacklog
+        expr: max(queuex_stream_lag_orders) > 1000
+        for: 30s
+        labels: { severity: warning }
+        annotations:
+          summary: "Order writer is falling behind"
+      - alert: StreamDeadLetters
+        expr: increase(queuex_stream_dead_letters_total[5m]) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "A stream entry was parked after repeated failures"
+      - alert: SalePausedTooLong
+        expr: max(queuex_paused) > 0
+        for: 30s
+        labels: { severity: warning }
+        annotations:
+          summary: "A sale has been paused for recovery for over 30 s"
