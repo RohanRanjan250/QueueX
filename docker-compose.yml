@@ -1,0 +1,125 @@
+# QueueX dev / test stack. Open http://localhost:8080 (app), :3000 (Grafana), :9091 (Prometheus).
+# Test auth and chaos are ON here because load and chaos tests need them. See README for production.
+name: queuex
+
+x-app: &app
+  build: ./backend
+  restart: unless-stopped
+  environment:
+    QUEUEX_DB_URL: jdbc:postgresql://toxiproxy:5433/queuex
+    QUEUEX_DB_USER: queuex
+    QUEUEX_DB_PASSWORD: queuex
+    QUEUEX_DB_POOL: "30"
+    QUEUEX_REDIS_HOST: redis
+    QUEUEX_GATEWAY_URL: http://gateway:9090
+    QUEUEX_GATEWAY_API_KEY: ${QUEUEX_GATEWAY_API_KEY:-dev-gateway-key}
+    QUEUEX_TOXIPROXY_URL: http://toxiproxy:8474
+    QUEUEX_TOKEN_SECRET: ${QUEUEX_TOKEN_SECRET:-dev-token-secret-change-me-0123456789abcdef}
+    QUEUEX_WEBHOOK_SECRET: ${QUEUEX_WEBHOOK_SECRET:-dev-webhook-secret-change-me-0123456789}
+    QUEUEX_ADMIN_KEY: ${QUEUEX_ADMIN_KEY:-dev-admin-key}
+    QUEUEX_TEST_AUTH: ${QUEUEX_TEST_AUTH:-true}
+    QUEUEX_CHAOS: ${QUEUEX_CHAOS:-true}
+    QUEUEX_ADMIT_RATE: ${QUEUEX_ADMIT_RATE:-200}
+    QUEUEX_POW_BITS: ${QUEUEX_POW_BITS:-0}
+    QUEUEX_USER_RPS: ${QUEUEX_USER_RPS:-20}
+    JAVA_OPTS: -XX:MaxRAMPercentage=75 -XX:+UseZGC -XX:+ExitOnOutOfMemoryError
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+    toxiproxy: { condition: service_started }
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS http://localhost:8080/actuator/health/readiness || exit 1"]
+    interval: 5s
+    timeout: 3s
+    retries: 20
+    start_period: 30s
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: queuex
+      POSTGRES_USER: queuex
+      POSTGRES_PASSWORD: queuex
+    command: ["postgres", "-c", "max_connections=200", "-c", "shared_buffers=256MB"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U queuex -d queuex"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    volumes:
+      - ./infra/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  # Sits between the app and Postgres so chaos tests can add latency.
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.9.0
+    command: ["-host", "0.0.0.0", "-config", "/config/toxiproxy.json"]
+    volumes: [./infra/toxiproxy/toxiproxy.json:/config/toxiproxy.json:ro]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  app1:
+    <<: *app
+    hostname: app1
+
+  app2:
+    <<: *app
+    hostname: app2
+
+  gateway:
+    build: ./gateway
+    restart: unless-stopped
+    environment:
+      GATEWAY_API_KEY: ${QUEUEX_GATEWAY_API_KEY:-dev-gateway-key}
+      WEBHOOK_SECRET: ${QUEUEX_WEBHOOK_SECRET:-dev-webhook-secret-change-me-0123456789}
+      WEBHOOK_URL: http://edge/api/webhooks/payments
+
+  edge:
+    build:
+      context: .
+      dockerfile: nginx/Dockerfile
+    restart: unless-stopped
+    ports: ["${QUEUEX_PORT:-8080}:80"]
+    environment:
+      QUEUEX_IP_RATE: ${QUEUEX_IP_RATE:-200r/s}
+      QUEUEX_IP_BURST: ${QUEUEX_IP_BURST:-400}
+    ulimits:
+      nofile: { soft: 65535, hard: 65535 }
+    depends_on:
+      app1: { condition: service_healthy }
+      app2: { condition: service_healthy }
+      gateway: { condition: service_started }
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports: ["${QUEUEX_PROMETHEUS_PORT:-9091}:9090"]
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/queuex.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["${QUEUEX_GRAFANA_PORT:-3000}:3000"]
+    depends_on: [prometheus]
+
+volumes:
+  pgdata:
+  redisdata:
