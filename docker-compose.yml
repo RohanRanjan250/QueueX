@@ -3,8 +3,10 @@
 name: queuex
 
 x-app: &app
-  build: ./backend
+  image: queuex-app:local
   restart: unless-stopped
+  # The JVM sizes its heap from this limit (MaxRAMPercentage=75), so it cannot take the whole host.
+  mem_limit: ${QUEUEX_APP_MEMORY:-1g}
   environment:
     QUEUEX_DB_URL: jdbc:postgresql://toxiproxy:5433/queuex
     QUEUEX_DB_USER: queuex
@@ -71,10 +73,12 @@ services:
 
   app1:
     <<: *app
+    build: ./backend   # app2 runs the same image, so it is built once
     hostname: app1
 
   app2:
     <<: *app
+    pull_policy: never
     hostname: app2
 
   gateway:
