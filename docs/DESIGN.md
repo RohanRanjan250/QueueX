@@ -375,6 +375,12 @@ refunds but cannot lose them.
 - The leader lease is 6 s with renewal every 3 s (`lock_renew.lua` / `lock_release.lua`, which check
   the owner). Losing the lease stops the writers immediately (`onStepDown`).
 
+**Hardening (found under load).** With virtual threads on, Spring Boot's default scheduler runs every
+fixed-delay job on one thread. When the connection pool was saturated, the reconciler waited 3 s
+per sale for a connection, the leader renewal behind it ran late, and the local lease lapsed every
+few seconds, stalling the writers. Jobs now run on their own pool (`SchedulingConfig`), so a slow
+job cannot delay the lease. A per-sale lock also keeps one drain per stream at a time.
+
 ---
 
 ## 8. Redis loss and recovery
@@ -388,15 +394,17 @@ refunds but cannot lose them.
 Either one sets `paused:` and requests recovery. Reserve, admit and transitions refuse while paused
 (clients see "paused", not errors). One instance takes the recovery lock and rebuilds:
 
-1. Drain what it can of the event stream into Postgres first.
-2. Take the **union** of Redis reservations and Postgres orders. When they disagree, the stronger
+1. Read every reservation hash still in Redis. These include decisions the writer has not copied
+   to Postgres yet, so nothing in the stream is lost by not draining it first.
+2. Take the **union** of those and the Postgres orders. When they disagree, the stronger
    state wins: **VOID > PAID > EXPIRED > HOLD**. Payments captured in Postgres also mark the
    reservation PAID.
 3. If the live total is over capacity (possible only if both sides lost writes in different ways),
    void the newest holds beyond capacity, then the newest PAID, refunding them. They are logged as
    `RECOVERY_CAPACITY`.
 4. Recompute `stock = capacity − live`, rebuild `buyers` and `holds`, and restore queue state from
-   `queue_entries` and `admissions`.
+   `queue_entries` and `admissions`. Decisions made here (voids, restored PAID) go back to Postgres
+   through the same ordered stream.
 5. Clear `paused:`.
 
 **Hardening.** The draft rebuilt from Postgres only (`stock = initial − count(HELD, PAID)`). Up to
@@ -585,6 +593,9 @@ The compose file is a test rig with test auth and chaos switched on. For anythin
 - Redis: AOF on, `noeviction`, a replica with Sentinel or a managed service. Recovery handles a
   failover to a replica that is behind.
 - Size Hikari and `queuex.admission.rate` from L1 and L6 results, not guesses.
+- Give every app container a memory limit. The JVM sizes its heap from the limit
+  (`MaxRAMPercentage=75`); without one it sizes it from the whole host, and two instances plus
+  Postgres and Redis can push the host into swap. The compose file sets 1 GB (`QUEUEX_APP_MEMORY`).
 - Put a CDN in front of the edge for static files and for `/serving`.
 
 ---
