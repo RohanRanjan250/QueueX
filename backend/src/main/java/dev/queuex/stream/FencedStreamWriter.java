@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Copies a Redis Stream into Postgres, in order, exactly once in effect.
@@ -40,6 +41,7 @@ public abstract class FencedStreamWriter {
     protected final QueueXMetrics metrics;
     private final Map<Long, Long> tokens = new ConcurrentHashMap<>();
     private final Map<String, Integer> failures = new ConcurrentHashMap<>();
+    private final Map<Long, ReentrantLock> locks = new ConcurrentHashMap<>();
 
     protected FencedStreamWriter(RedisOps redis, JdbcTemplate jdbc, TransactionTemplate tx, QueueXMetrics metrics) {
         this.redis = redis;
@@ -63,6 +65,16 @@ public abstract class FencedStreamWriter {
 
     /** Drains up to maxBatches batches. Returns the number of entries written. */
     public int drain(long saleId, int maxBatches) {
+        ReentrantLock lock = locks.computeIfAbsent(saleId, id -> new ReentrantLock());
+        if (!lock.tryLock()) return 0;   // one drain per stream at a time, so order is kept
+        try {
+            return drainLocked(saleId, maxBatches);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private int drainLocked(long saleId, int maxBatches) {
         String stream = stream(saleId);
         long token = tokens.computeIfAbsent(saleId, id -> acquireFence(stream));
         int total = 0;
