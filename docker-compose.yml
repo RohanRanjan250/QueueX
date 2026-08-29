@@ -30,7 +30,7 @@ x-app: &app
     redis: { condition: service_healthy }
     toxiproxy: { condition: service_started }
   healthcheck:
-    test: ["CMD-SHELL", "curl -fsS http://localhost:8080/actuator/health/readiness || exit 1"]
+    test: ["CMD-SHELL", "curl -fsS -m 2 http://127.0.0.1:8080/actuator/health/readiness || exit 1"]
     interval: 5s
     timeout: 3s
     retries: 20
