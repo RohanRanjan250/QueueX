@@ -417,6 +417,14 @@ commit. In that gap another instance saw an active sale with no Redis state, fla
 missing" and paused it. Redis is now initialised inside the creation transaction, before commit, so
 no instance can see the sale before its Redis state exists.
 
+**Hardening (found in the Redis kill test).** Recovery itself took a fraction of a second, but
+the apps reconnected 7-13 s after Redis was back. Two causes: Lettuce backs off up to 30 s between
+reconnect attempts, and the JDK caches a failed DNS lookup for 10 s (a restarted container is
+briefly unresolvable). The backoff is now capped at 1 s (`RedisConfig`), and the DNS cache is
+set in `main` to 0 s for failures and 5 s for successes. These are security properties, so
+`-Dsun.net.inetaddr.*` flags would not override them. Measured result: reconnected before Redis
+had finished loading its AOF, and the sale was serving again 0.14 s after Redis was ready.
+
 `RecoveryTest` wipes Redis mid-sale and checks that the invariants hold and that the sale resumes.
 `chaos/run.sh restart-redis` does the same against the running stack.
 
@@ -451,7 +459,7 @@ in flight in the stream, so normal lag is not reported as a violation.
 | DB or Redis trouble | Hikari waits at most 3 s, then the app returns **503 with `Retry-After: 2`** instead of hanging |
 | Retries | `proxy_next_upstream error timeout http_502 non_idempotent`. Safe for POSTs because reserve, checkout and admit are idempotent |
 | Clients back off | The frontend honours `Retry-After` with jitter |
-| Bots | Login required, optional proof-of-work to join, signed tokens with types (session, queue, purchase, checkout) that cannot be swapped, one position per user |
+| Bots | Login required, optional proof-of-work to join, signed tokens with types (session, queue, purchase, proof-of-work challenge) that cannot be swapped, one position per user |
 | Internals hidden | `/actuator` is 403 at the edge; `/admin` needs `X-Admin-Key` |
 
 **Hardening (found under load).** The first edge config listed `http_503` in `proxy_next_upstream`.
