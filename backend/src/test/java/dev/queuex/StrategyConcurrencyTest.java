@@ -44,6 +44,21 @@ class StrategyConcurrencyTest extends IntegrationTest {
         assertThat(count("SELECT count(*) FROM bench_claims WHERE sale_id = ?", sale.id())).isEqualTo(won);
     }
 
+    @Test
+    void strategySwitchIsSeenByEveryInstance() {
+        Sale sale = createSale(UNITS, -1000);
+        // Another instance switches the strategy: Postgres and Redis change, this instance's cache does not.
+        jdbc.update("UPDATE sales SET bench_strategy = 'CONDITIONAL' WHERE id = ?", sale.id());
+        redis.template().opsForHash().put(dev.queuex.redis.Keys.sale(sale.id()), "bench_strategy", "CONDITIONAL");
+        assertThat(sales.require(sale.id()).benchStrategy()).as("local cache is stale").isEqualTo("REDIS_LUA");
+
+        bench.reserve(sale.id(), newUser());
+
+        assertThat(count("SELECT count(*) FROM bench_claims WHERE sale_id = ?", sale.id())).isEqualTo(1);
+        assertThat(stock(sale.id())).as("Redis stock untouched").isEqualTo(UNITS);
+        assertThat(bench.report(sale.id())).containsEntry("strategy", "CONDITIONAL").containsEntry("sold", 1L);
+    }
+
     private int race(InventoryStrategy s, long saleId) throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(BUYERS);
         CountDownLatch ready = new CountDownLatch(BUYERS), go = new CountDownLatch(1);

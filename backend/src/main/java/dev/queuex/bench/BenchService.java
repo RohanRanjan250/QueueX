@@ -44,8 +44,7 @@ public class BenchService {
     public InventoryStrategy strategy(StrategyName name) { return strategies.get(name); }
 
     public Map<String, Object> reserve(long saleId, long userId) {
-        Sale sale = sales.require(saleId);
-        StrategyName name = StrategyName.valueOf(sale.benchStrategy());
+        StrategyName name = strategyOf(saleId);
         Timer.Sample sample = Timer.start();
         InventoryStrategy.Result r;
         try {
@@ -63,6 +62,15 @@ public class BenchService {
     public void switchTo(long saleId, StrategyName name) {
         sales.require(saleId);
         sales.setBenchStrategy(saleId, name.name());
+    }
+
+    /**
+     * The strategy lives in the Redis sale hash, so every instance switches at once. Reading it from
+     * each instance's sale cache let a stale instance serve with the old strategy for up to 2 s.
+     */
+    StrategyName strategyOf(long saleId) {
+        Object v = redis.template().opsForHash().get(Keys.sale(saleId), "bench_strategy");
+        return StrategyName.valueOf(v != null ? v.toString() : sales.require(saleId).benchStrategy());
     }
 
     /** Puts a benchmark sale back to full stock in Postgres and Redis. Never use on a real sale. */
@@ -100,16 +108,23 @@ public class BenchService {
         long retries = parse(ops.get(Keys.benchRetries(saleId)));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("saleId", saleId);
-        out.put("strategy", sale.benchStrategy());
+        StrategyName strategy = strategyOf(saleId);
+        out.put("strategy", strategy.name());
         out.put("initialStock", sale.initialStock());
         out.put("successes", ok);
-        out.put("oversold", Math.max(0, ok - sale.initialStock()));
         out.put("retries", retries);
-        if (StrategyName.valueOf(sale.benchStrategy()) == StrategyName.REDIS_LUA) {
-            out.put("redisStockLeft", parse(ops.get(Keys.stock(saleId))));
+        // Units sold come from the store itself, not from the success counter.
+        long sold;
+        if (strategy == StrategyName.REDIS_LUA) {
+            long left = parse(ops.get(Keys.stock(saleId)));
+            out.put("redisStockLeft", left);
+            sold = sale.initialStock() - left;
         } else {
-            out.put("dbClaims", jdbc.queryForObject("SELECT count(*) FROM bench_claims WHERE sale_id = ?", Long.class, saleId));
+            sold = jdbc.queryForObject("SELECT count(*) FROM bench_claims WHERE sale_id = ?", Long.class, saleId);
+            out.put("dbClaims", sold);
         }
+        out.put("sold", sold);
+        out.put("oversold", Math.max(0, sold - sale.initialStock()));
         return out;
     }
 
