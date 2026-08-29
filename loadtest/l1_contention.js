@@ -12,6 +12,8 @@ const UNITS = Number(__ENV.UNITS || 500);
 const won = new Counter('reservations_won');
 const reserveTime = new Trend('reserve_ms', true);
 const retries = new Counter('strategy_retries');
+// Server-side truth, filled in by teardown: rows in bench_claims (SQL) or units gone from Redis (Lua).
+const serverSold = new Counter('server_sold');
 
 export const options = {
   scenarios: {
@@ -39,8 +41,10 @@ export default function ({ saleId }) {
 export function teardown({ saleId }) {
   const r = admin('GET', `/admin/sales/${saleId}/bench`);
   retries.add(r.retries);
-  console.log(`L1 ${STRATEGY}: successes=${r.successes} oversold=${r.oversold} retries=${r.retries}`);
-  if (STRATEGY !== 'NAIVE' && r.oversold !== 0) throw new Error(`${STRATEGY} OVERSOLD by ${r.oversold}`);
+  const sold = r.dbClaims !== undefined ? r.dbClaims : r.initialStock - r.redisStockLeft;
+  serverSold.add(sold);
+  console.log(`L1 ${STRATEGY}: sold=${sold} successes=${r.successes} oversold=${Math.max(0, sold - r.initialStock)} retries=${r.retries}`);
+  if (STRATEGY !== 'NAIVE' && sold > r.initialStock) throw new Error(`${STRATEGY} OVERSOLD by ${sold - r.initialStock}`);
   return r;
 }
 
@@ -48,11 +52,13 @@ export function handleSummary(data) {
   const m = data.metrics;
   const out = writeSummary('L1', data, {
     strategy: STRATEGY, buyers: BUYERS, units: UNITS,
-    won: m.reservations_won ? m.reservations_won.values.count : 0,
-    reserve_p50_ms: m.reserve_ms.values.med, reserve_p99_ms: m.reserve_ms.values['p(99)'],
+    won_client: m.reservations_won ? m.reservations_won.values.count : 0,
+    won: m.server_sold ? m.server_sold.values.count : null,
     reserve_rps: m.http_reqs.values.rate,
     retries: m.strategy_retries ? m.strategy_retries.values.count : 0,
   });
-  out.oversold = Math.max(0, out.won - UNITS);
+  out.oversold = out.won === null ? null : Math.max(0, out.won - UNITS);
+  out.reserve_p50_ms = m.reserve_ms ? m.reserve_ms.values.med : null;
+  out.reserve_p99_ms = m.reserve_ms ? m.reserve_ms.values['p(99)'] : null;
   return { [`loadtest/results/l1_${STRATEGY}.json`]: JSON.stringify(out, null, 2), stdout: JSON.stringify(out) + '\n' };
 }
