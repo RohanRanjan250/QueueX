@@ -30,6 +30,7 @@ public class SaleService {
     private final TransactionTemplate tx;
     private final RedisOps redis;
     private final Map<Long, Sale> cache = new ConcurrentHashMap<>();
+    static final java.time.Duration DEFAULT_DURATION = java.time.Duration.ofHours(24);
     private volatile List<Sale> active = List.of();
 
     public SaleService(SaleRepository repo, JdbcTemplate jdbc, TransactionTemplate tx, RedisOps redis) {
@@ -50,9 +51,11 @@ public class SaleService {
         if (hold < 30 || hold > 3600) throw bad("holdSeconds must be 30..3600");
         if (c.startsAt() == null) throw bad("startsAt is required");
         if (c.endsAt() != null && !c.endsAt().isAfter(c.startsAt())) throw bad("endsAt must be after startsAt");
+        // Every sale ends. An open-ended one would keep its background jobs running forever.
+        Instant endsAt = c.endsAt() != null ? c.endsAt() : c.startsAt().plus(DEFAULT_DURATION);
 
         long id = tx.execute(s -> {
-            long saleId = repo.insert(c.name().trim(), c.pricePaise(), c.initialStock(), hold, c.startsAt(), c.endsAt());
+            long saleId = repo.insert(c.name().trim(), c.pricePaise(), c.initialStock(), hold, c.startsAt(), endsAt);
             jdbc.update("INSERT INTO sale_ledger (sale_id, capacity) VALUES (?, ?)", saleId, c.initialStock());
             jdbc.update("INSERT INTO inventory (sale_id, remaining) VALUES (?, ?)", saleId, c.initialStock());
             for (int i = 0; i < SHARDS; i++) {
@@ -94,6 +97,7 @@ public class SaleService {
         h.put("starts_at_ms", Long.toString(sale.startsAt().toEpochMilli()));
         h.put("ends_at_ms", sale.endsAt() == null ? "" : Long.toString(sale.endsAt().toEpochMilli()));
         h.put("per_user_limit", Integer.toString(sale.perUserLimit()));
+        h.put("bench_strategy", sale.benchStrategy());
         return h;
     }
 
@@ -117,6 +121,7 @@ public class SaleService {
 
     public void setBenchStrategy(long id, String strategy) {
         repo.setBenchStrategy(id, strategy);
+        redis.template().opsForHash().put(Keys.sale(id), "bench_strategy", strategy);
         repo.find(id).ifPresent(s -> cache.put(id, s));
     }
 

@@ -16,9 +16,13 @@ export function admin(method, path, body) {
   return res.json();
 }
 
-export function createSale({ name = 'k6 drop', stock = 500, holdSeconds = 300, startsInSec = 0, pricePaise = 999900 } = {}) {
-  const startsAt = new Date(Date.now() + startsInSec * 1000).toISOString();
-  return admin('POST', '/admin/sales', { name, pricePaise, initialStock: stock, holdSeconds, startsAt });
+// Test sales end after `durationSec`, so finished runs stop costing background work.
+export function createSale({ name = 'k6 drop', stock = 500, holdSeconds = 300, startsInSec = 0, pricePaise = 999900,
+                             durationSec = 1800 } = {}) {
+  const start = Date.now() + startsInSec * 1000;
+  const startsAt = new Date(start).toISOString();
+  const endsAt = new Date(start + durationSec * 1000).toISOString();
+  return admin('POST', '/admin/sales', { name, pricePaise, initialStock: stock, holdSeconds, startsAt, endsAt });
 }
 
 export function waitFor(fn, timeoutSec, label) {

@@ -16,8 +16,8 @@ export const options = {
 };
 
 export function setup() {
-  const queueSale = createSale({ name: 'L5 queue', stock: 500, startsInSec: -1 }).id;
-  const benchSale = createSale({ name: 'L5 bench', stock: 1_000_000, startsInSec: -1 }).id;
+  const queueSale = createSale({ name: 'L5 queue', stock: 500, startsInSec: -1, durationSec: 4 * 3600 }).id;
+  const benchSale = createSale({ name: 'L5 bench', stock: 1_000_000, startsInSec: -1, durationSec: 4 * 3600 }).id;
   admin('POST', `/admin/sales/${benchSale}/strategy`, { strategy: 'REDIS_LUA' });
   return { queueSale, benchSale };
 }
