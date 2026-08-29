@@ -175,7 +175,7 @@ Stock, reservation, idempotency record and the event for Postgres change togethe
 | Table | Purpose | Notable constraints |
 |---|---|---|
 | `users` | Accounts (PBKDF2-SHA256, 120k iterations) | unique email |
-| `sales` | Sale config: stock, start, end, price, hold seconds, per-user limit, strategy | `per_user_limit = 1` |
+| `sales` | Sale config: stock, start, end, price, hold seconds, per-user limit, strategy. A sale created without an end gets 24 h: every background job loops over live sales, so an open-ended sale would cost work forever | `per_user_limit = 1`, `ends_at > starts_at` |
 | `sale_ledger` | `capacity`, `live` per sale | **`CHECK (live <= capacity)`**: the oversell backstop |
 | `inventory`, `inventory_shards`, `bench_claims` | Benchmark strategies A-F | `remaining >= 0` |
 | `orders` | One row per reservation: HELD → PAID / EXPIRED / VOID | PK `reservation_id`; partial unique `(sale_id, user_id) WHERE status IN ('HELD','PAID')` |
@@ -544,7 +544,7 @@ Payment creation and refunds are idempotent by key. Webhooks are retried until t
 
 | Script | Scenario |
 |---|---|
-| `l1_contention.js` | Benchmark: N buyers race for 500 units with one strategy. `bench_all.sh` runs all six |
+| `l1_contention.js` | Benchmark: N buyers race for 500 units with one strategy. `bench_all.sh` runs all six. Units sold and oversell are read from the server (claim rows, or Redis stock), not counted from client responses |
 | `l2_spike.js` | 0 → peak arrival rate at the start second |
 | `l3_polling.js` | Many clients polling `/serving`; checks the edge cache hit rate |
 | `l4_journey.js` | Full journey including payment, with gateway chaos; teardown asserts 0 violations |
