@@ -3,10 +3,13 @@
 //   k6 run -e VUS=20000 loadtest/l3_polling.js
 import http from 'k6/http';
 import { check, sleep } from 'k6';
+import { Counter } from 'k6/metrics';
 import { BASE, admin, createSale, jitter, writeSummary } from './lib.js';
 
 const VUS = Number(__ENV.VUS || 20000);
 const DURATION = __ENV.DURATION || '60s';
+const javaHits = new Counter('java_hits');
+const javaSecs = new Counter('java_secs');
 
 export const options = {
   scenarios: { pollers: { executor: 'constant-vus', vus: VUS, duration: DURATION } },
@@ -31,10 +34,17 @@ export function teardown({ saleId, start }) {
   const secs = (Date.now() - start) / 1000;
   console.log(`L3: requests that reached Java = ${s.serving_hits} over ${secs.toFixed(0)} s ` +
     `(${(s.serving_hits / secs).toFixed(2)}/s)`);
+  javaHits.add(s.serving_hits);
+  javaSecs.add(secs);
   return { javaHits: s.serving_hits, secs };
 }
 
 export function handleSummary(data) {
-  const out = writeSummary('L3', data, { vus: VUS });
+  const m = data.metrics;
+  const hits = m.java_hits ? m.java_hits.values.count : null, secs = m.java_secs ? m.java_secs.values.count : null;
+  const out = writeSummary('L3', data, {
+    vus: VUS, java_hits: hits, java_hits_per_sec: hits === null ? null : hits / secs,
+    serving_p99_ms: m['http_req_duration{name:serving}'] ? m['http_req_duration{name:serving}'].values['p(99)'] : null,
+  });
   return { 'loadtest/results/l3.json': JSON.stringify(out, null, 2), stdout: JSON.stringify(out) + '\n' };
 }
