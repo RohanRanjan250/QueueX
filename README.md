@@ -8,6 +8,88 @@ misbehaving payment gateway.
 The full design, including every failure case and how it is handled, is in
 [docs/DESIGN.md](docs/DESIGN.md).
 
+## Results
+
+Measured on one laptop: Apple M4 (10 cores, 16 GB). Docker Desktop VM with 10 CPUs and 8 GB, running
+the whole stack (two app instances, Postgres, Redis, Nginx, gateway, Prometheus, Grafana). k6 2.4
+ran on the same machine, so load generator and system under test competed for the same CPUs.
+Treat throughput and latency as relative numbers, not capacity claims. Raw output is in
+[`loadtest/results/`](loadtest/results/).
+
+### Never oversell: six strategies (L1)
+
+5,000 buyers, 100 at a time, race for 500 units through the edge and both app instances. Each
+strategy ran three times; the table shows the median of the three (oversold and errors show the
+worst run). Units sold are counted from the store itself (claim rows in Postgres, or Redis stock),
+not from responses.
+
+| Strategy | Requests/s | p50 | p99 | Units sold (of 500) | Oversold | Retries | Errors |
+|---|---|---|---|---|---|---|---|
+| A Naive read-then-write | 1,400 | 54.8 ms | 267 ms | 5,000 | **4,500** | 0 | 0.0% |
+| B `SELECT … FOR UPDATE` | 2,002 | 38.3 ms | 167 ms | 500 | **0** | 0 | 0.0% |
+| C Conditional `UPDATE` | 2,499 | 21.6 ms | 233 ms | 500 | **0** | 0 | 0.0% |
+| D Optimistic (version) | 1,759 | 12.3 ms | 808 ms | 500 | **0** | 5,290 | 0.0% |
+| **E Redis + Lua** (production path) | **6,090** | 13.6 ms | **39 ms** | 500 | **0** | 0 | 0.0% |
+| F Sharded rows (10) | 2,012 | 44.2 ms | 162 ms | 500 | **0** | 45,024 | 0.0% |
+
+- **A** shows the bug on purpose: every buyer read a positive stock and "won", so 5,000 people
+  bought 500 pairs.
+- **E** handled about 2.4× the requests of the fastest SQL strategy (C), and its p99 of 39 ms
+  compares with 162-808 ms for the SQL strategies.
+- **D** is correct but wastes work: 5,290 failed version checks, and the worst p99 of the correct
+  strategies. Optimistic locking suits rare conflicts; a flash sale is the opposite.
+- **F**'s retries are probes of empty shards. Once stock is gone, every request checks all 10
+  shards before it can answer "sold out".
+- Run-to-run spread was large for the SQL strategies (C: 2,389 to 3,776 req/s) and small for E
+  (5,932 to 6,804 req/s).
+
+### The waiting room absorbs polling (L3)
+
+Clients poll the shared `/queue/serving` number every 2-4 s with jitter. The edge caches it for 1 s.
+
+| Polling clients | Duration | Polls served | Reached Java | p50 | p99 | Errors |
+|---|---|---|---|---|---|---|
+| 2,000 | 30 s | 14,422 | **17** (0.47/s) | 0.3 ms | 1.9 ms | 0% |
+| 10,000 | 45 s | 104,531 | **24** (0.46/s) | 0.3 ms | 513 ms | 0% |
+
+At 10,000 clients the p99 missed the 50 ms target. The median stayed at 0.3 ms; the tail comes from
+10,000 connections opened by k6 against Nginx on the same laptop. Java's load stayed flat at under
+one request per second either way.
+
+### Full journey with chaos (L4)
+
+Each buyer (a test user) joins the queue, waits for their turn, gets a purchase token, reserves, and pays
+through the mock gateway. The gateway was set to misbehave: 30% duplicate webhooks, 20% out of
+order, 5% late by 20 s, 10% failed payments, 1% forged signatures, and payment latency of 0.8 s median, 4 s p99.
+
+| Run | Buyers | Units | Paid | Oversold | Invariant checks | Admissions in order |
+|---|---|---|---|---|---|---|
+| Gateway chaos | 3,000 | 300 | **300** | 0 | 10 / 10 OK | 100% |
+| Gateway chaos + **Redis SIGKILL mid-sale** | 2,000 | 200 | **200** | 0 | 10 / 10 OK | 100% |
+
+In the first run one buyer's hold expired after repeated failed payments; the pair went back on
+sale and was sold to someone else, so 300 of 300 were still paid. No captured payment was left
+without either a PAID order or a refund.
+
+Redis restart timeline (second run, times UTC):
+
+| Time | Event |
+|---|---|
+| 15:44:44 | Redis killed with SIGKILL, 20 s into the sale |
+| 15:44:48.97 | Both app instances reconnected (Redis still loading its AOF) |
+| 15:44:49.46 | Redis ready |
+| 15:44:49.60 | Sale state rebuilt and unpaused (recovery took 0.14 s) |
+
+Before two fixes found in this test (a capped Redis reconnect backoff, and a shorter JVM DNS cache
+for failed lookups), the apps took 7-13 s after Redis was back to reconnect. See
+[docs/DESIGN.md §8](docs/DESIGN.md#8-redis-loss-and-recovery).
+
+### Tests
+
+36 tests on real Postgres and Redis (Testcontainers), all passing: token forgery, Lua script
+outcomes, the six strategies under 400 concurrent threads, fenced writers, payment against expiry,
+refund retries, Redis wipe recovery, and admission order.
+
 ## What is in here
 
 | Path | What |

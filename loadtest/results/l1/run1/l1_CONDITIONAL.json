@@ -1,0 +1,19 @@
+{
+  "scenario": "L1",
+  "strategy": "CONDITIONAL",
+  "buyers": 5000,
+  "units": 500,
+  "won_client": 500,
+  "won": 500,
+  "reserve_rps": 2498.6630355160682,
+  "retries": 0,
+  "requests": 5004,
+  "rps": 2498.6630355160682,
+  "p50_ms": 22.683,
+  "p95_ms": 137.3997499999999,
+  "p99_ms": 348.56289999999996,
+  "failed_rate": 0,
+  "oversold": 0,
+  "reserve_p50_ms": 22.7095,
+  "reserve_p99_ms": 348.6222099999999
+}

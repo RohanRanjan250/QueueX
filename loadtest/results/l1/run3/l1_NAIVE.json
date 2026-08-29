@@ -1,0 +1,19 @@
+{
+  "scenario": "L1",
+  "strategy": "NAIVE",
+  "buyers": 5000,
+  "units": 500,
+  "won_client": 5000,
+  "won": 5000,
+  "reserve_rps": 1904.8329616802728,
+  "retries": 0,
+  "requests": 5004,
+  "rps": 1904.8329616802728,
+  "p50_ms": 42.129999999999995,
+  "p95_ms": 121.93499999999999,
+  "p99_ms": 174.41709999999992,
+  "failed_rate": 0,
+  "oversold": 4500,
+  "reserve_p50_ms": 42.147999999999996,
+  "reserve_p99_ms": 174.48557999999994
+}

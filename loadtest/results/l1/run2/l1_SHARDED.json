@@ -1,0 +1,19 @@
+{
+  "scenario": "L1",
+  "strategy": "SHARDED",
+  "buyers": 5000,
+  "units": 500,
+  "won_client": 500,
+  "won": 500,
+  "reserve_rps": 1820.1638802227408,
+  "retries": 45024,
+  "requests": 5004,
+  "rps": 1820.1638802227408,
+  "p50_ms": 46.7,
+  "p95_ms": 108.5756,
+  "p99_ms": 161.53716999999995,
+  "failed_rate": 0,
+  "oversold": 0,
+  "reserve_p50_ms": 46.706500000000005,
+  "reserve_p99_ms": 161.58701999999994
+}

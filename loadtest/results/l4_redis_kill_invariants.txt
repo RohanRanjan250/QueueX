@@ -1,0 +1,13 @@
+21:14:44 SIGKILL redis
+21:14:48 redis started; apps detect the new run_id, pause, rebuild and resume
+L4 report: {"orders":{"PAID":200},"payments":{"CAPTURED":200},"refundReasons":{},"queue":{"admittedUsers":300,"admissionsInOrderPct":100,"joined":2000},"timeToSellOutMs":25767}
+  OK   I1 redis stock + live = initial: stock=0 live=200 initial=200
+  OK   I1 postgres live orders <= stock: orders=200 ledger=200 capacity=200
+  OK   I1 redis live = postgres live: redis=200 postgres=200
+  OK   I2 one kept payment per reservation: 0 reservations
+  OK   I3 one live order per user: 0 users
+  OK   I4 captured payments end PAID or refunded: 0 payments older than 5 min without a PAID order
+  OK   I4 PAID orders have a captured payment: 0 orders
+  OK   I4 refunds complete within 10 min: 0 stuck
+  OK   I5 admitted only when position <= serving: 0 admissions
+  OK   OPS no dead-lettered stream entries: 0 entries

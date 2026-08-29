@@ -1,0 +1,19 @@
+{
+  "scenario": "L1",
+  "strategy": "REDIS_LUA",
+  "buyers": 5000,
+  "units": 500,
+  "won_client": 500,
+  "won": 500,
+  "reserve_rps": 5931.693069259984,
+  "retries": 0,
+  "requests": 5004,
+  "rps": 5931.693069259984,
+  "p50_ms": 14.1325,
+  "p95_ms": 32.5884,
+  "p99_ms": 42.854169999999996,
+  "failed_rate": 0,
+  "oversold": 0,
+  "reserve_p50_ms": 14.1345,
+  "reserve_p99_ms": 42.85953
+}

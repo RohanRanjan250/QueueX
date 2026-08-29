@@ -1,0 +1,11 @@
+L4 report: {"orders":{"PAID":300,"EXPIRED":1},"payments":{"CAPTURED":300},"refundReasons":{},"queue":{"joined":3000,"admittedUsers":452,"admissionsInOrderPct":100},"timeToSellOutMs":136116}
+  OK   I1 redis stock + live = initial: stock=0 live=300 initial=300
+  OK   I1 postgres live orders <= stock: orders=300 ledger=300 capacity=300
+  OK   I1 redis live = postgres live: redis=300 postgres=300
+  OK   I2 one kept payment per reservation: 0 reservations
+  OK   I3 one live order per user: 0 users
+  OK   I4 captured payments end PAID or refunded: 0 payments older than 5 min without a PAID order
+  OK   I4 PAID orders have a captured payment: 0 orders
+  OK   I4 refunds complete within 10 min: 0 stuck
+  OK   I5 admitted only when position <= serving: 0 admissions
+  OK   OPS no dead-lettered stream entries: 0 entries
