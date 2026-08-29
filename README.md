@@ -5,9 +5,6 @@ It never oversells, never keeps money for a pair it did not deliver, admits buye
 joined, and keeps working through crashed instances, Redis restarts, a slow database and a
 misbehaving payment gateway.
 
-The full design, including every failure case and how it is handled, is in
-[docs/DESIGN.md](docs/DESIGN.md).
-
 ## Results
 
 Measured on one laptop: Apple M4 (10 cores, 16 GB). Docker Desktop VM with 10 CPUs and 8 GB, running
